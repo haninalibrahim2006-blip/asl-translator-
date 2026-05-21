@@ -1,0 +1,1011 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>ASL Translator — Sign to Speech</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Exo+2:wght@300;400;600;700&display=swap" rel="stylesheet"/>
+<style>
+:root {
+  --cyan: #00fff7;
+  --magenta: #ff00ff;
+  --yellow: #ffe000;
+  --green: #00ff88;
+  --bg: #050a14;
+  --panel: rgba(0,255,247,0.04);
+  --border: rgba(0,255,247,0.15);
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  background: var(--bg);
+  color: #e0f0ff;
+  font-family: 'Exo 2', sans-serif;
+  min-height: 100vh;
+  overflow: hidden;
+}
+
+/* Scanlines */
+body::after {
+  content:'';
+  position:fixed;
+  inset:0;
+  background: repeating-linear-gradient(to bottom, transparent, transparent 2px, rgba(0,0,0,0.07) 2px, rgba(0,0,0,0.07) 4px);
+  pointer-events:none;
+  z-index:1000;
+}
+
+/* ── SETUP SCREEN ── */
+#setupScreen {
+  position:fixed; inset:0;
+  display:flex; flex-direction:column;
+  align-items:center; justify-content:center;
+  gap:24px; z-index:200;
+  background: var(--bg);
+  padding:20px;
+}
+#setupScreen h1 {
+  font-family:'Share Tech Mono', monospace;
+  font-size:clamp(1.6rem,4vw,2.8rem);
+  color: var(--cyan);
+  text-shadow: 0 0 30px var(--cyan);
+  letter-spacing:0.1em;
+  text-align:center;
+}
+#setupScreen p {
+  color:#8899aa;
+  font-size:0.95rem;
+  text-align:center;
+  max-width:420px;
+  line-height:1.7;
+}
+.api-box {
+  display:flex; flex-direction:column; gap:8px;
+  width:100%; max-width:420px;
+}
+.api-box label {
+  font-family:'Share Tech Mono',monospace;
+  font-size:0.78rem;
+  color: var(--cyan);
+  letter-spacing:0.12em;
+}
+.api-box input {
+  background: rgba(0,255,247,0.05);
+  border: 1px solid var(--border);
+  color: #e0f0ff;
+  padding:12px 16px;
+  font-family:'Share Tech Mono',monospace;
+  font-size:0.85rem;
+  outline:none;
+  transition:border 0.2s;
+}
+.api-box input:focus { border-color: var(--cyan); }
+
+#startBtn {
+  padding:14px 48px;
+  background:transparent;
+  border:1.5px solid var(--cyan);
+  color:var(--cyan);
+  font-family:'Share Tech Mono',monospace;
+  font-size:1rem;
+  letter-spacing:0.15em;
+  cursor:pointer;
+  text-transform:uppercase;
+  transition:all 0.2s;
+  box-shadow: 0 0 20px rgba(0,255,247,0.2);
+}
+#startBtn:hover { background:rgba(0,255,247,0.08); box-shadow:0 0 40px rgba(0,255,247,0.4); }
+#setupStatus { color:var(--magenta); font-size:0.82rem; font-family:'Share Tech Mono',monospace; min-height:1.2em; }
+
+/* ── MAIN APP ── */
+#app { display:none; position:fixed; inset:0; }
+
+/* Video + Canvas */
+#videoWrap {
+  position:absolute; inset:0;
+}
+#video {
+  position:absolute; inset:0;
+  width:100%; height:100%;
+  object-fit:cover;
+  transform:scaleX(-1);
+  opacity:0.22;
+}
+#overlay {
+  position:absolute; inset:0;
+  width:100%; height:100%;
+}
+
+/* ── HUD ── */
+#hud {
+  position:absolute; inset:0;
+  display:grid;
+  grid-template-rows: 60px 1fr 200px;
+  grid-template-columns: 260px 1fr 260px;
+  gap:0;
+  pointer-events:none;
+}
+
+/* Top bar */
+#topbar {
+  grid-column:1/-1;
+  display:flex; align-items:center; justify-content:space-between;
+  padding:0 24px;
+  background:rgba(5,10,20,0.8);
+  border-bottom:1px solid var(--border);
+  pointer-events:all;
+}
+#topbar h2 {
+  font-family:'Share Tech Mono',monospace;
+  color:var(--cyan);
+  font-size:1rem;
+  letter-spacing:0.15em;
+  text-shadow:0 0 10px var(--cyan);
+}
+.hud-badges { display:flex; gap:12px; }
+.badge {
+  font-family:'Share Tech Mono',monospace;
+  font-size:0.7rem;
+  padding:4px 10px;
+  border:1px solid;
+  letter-spacing:0.1em;
+}
+.badge.hand { border-color:var(--cyan); color:var(--cyan); }
+.badge.face { border-color:var(--magenta); color:var(--magenta); }
+.badge.llm  { border-color:var(--yellow); color:var(--yellow); }
+
+/* Left panel — Signs detected */
+#leftPanel {
+  grid-row:2;
+  grid-column:1;
+  padding:16px;
+  background:rgba(5,10,20,0.75);
+  border-right:1px solid var(--border);
+  display:flex; flex-direction:column; gap:12px;
+  pointer-events:all;
+  overflow:hidden;
+}
+.panel-title {
+  font-family:'Share Tech Mono',monospace;
+  font-size:0.7rem;
+  letter-spacing:0.15em;
+  color:var(--cyan);
+  border-bottom:1px solid var(--border);
+  padding-bottom:8px;
+}
+#signList {
+  display:flex; flex-wrap:wrap; gap:6px;
+  flex:1; align-content:flex-start;
+  overflow:hidden;
+}
+.sign-chip {
+  font-family:'Share Tech Mono',monospace;
+  font-size:0.75rem;
+  padding:4px 10px;
+  background:rgba(0,255,247,0.08);
+  border:1px solid rgba(0,255,247,0.3);
+  color:var(--cyan);
+  animation:chipIn 0.3s ease;
+}
+@keyframes chipIn { from{opacity:0;transform:scale(0.8)} to{opacity:1;transform:scale(1)} }
+
+/* Right panel — Emotion */
+#rightPanel {
+  grid-row:2;
+  grid-column:3;
+  padding:16px;
+  background:rgba(5,10,20,0.75);
+  border-left:1px solid var(--border);
+  display:flex; flex-direction:column; gap:12px;
+  pointer-events:all;
+}
+#emotionDisplay {
+  display:flex; flex-direction:column; gap:8px;
+}
+.emotion-bar-wrap { display:flex; flex-direction:column; gap:3px; }
+.emotion-label {
+  font-family:'Share Tech Mono',monospace;
+  font-size:0.68rem;
+  color:#8899aa;
+  letter-spacing:0.1em;
+}
+.emotion-bar {
+  height:6px;
+  background:rgba(255,255,255,0.06);
+  position:relative;
+  overflow:hidden;
+}
+.emotion-bar-fill {
+  height:100%;
+  width:0%;
+  transition:width 0.5s ease;
+}
+.bar-happy { background:var(--yellow); box-shadow:0 0 8px var(--yellow); }
+.bar-sad    { background:#4488ff; box-shadow:0 0 8px #4488ff; }
+.bar-angry  { background:#ff4444; box-shadow:0 0 8px #ff4444; }
+.bar-neutral{ background:#888; }
+.bar-surprised{ background:var(--magenta); box-shadow:0 0 8px var(--magenta); }
+
+#dominantEmotion {
+  font-family:'Share Tech Mono',monospace;
+  font-size:1.1rem;
+  color:var(--magenta);
+  text-shadow:0 0 14px var(--magenta);
+  text-align:center;
+  margin-top:8px;
+}
+
+/* Bottom — Translation output */
+#bottomPanel {
+  grid-column:1/-1;
+  grid-row:3;
+  background:rgba(5,10,20,0.88);
+  border-top:1px solid var(--border);
+  padding:16px 24px;
+  display:flex; flex-direction:column; gap:10px;
+  pointer-events:all;
+}
+#bottomPanel .panel-title { color:var(--yellow); border-color:rgba(255,224,0,0.2); }
+
+#aslSentence {
+  font-family:'Share Tech Mono',monospace;
+  font-size:0.85rem;
+  color:#8899aa;
+  min-height:1.4em;
+}
+#translationOutput {
+  font-family:'Exo 2',sans-serif;
+  font-size:1.3rem;
+  font-weight:600;
+  color:#e0f0ff;
+  line-height:1.5;
+  min-height:1.8em;
+}
+.modified-word {
+  color:var(--cyan);
+  text-decoration:underline;
+  text-underline-offset:4px;
+  text-shadow:0 0 10px var(--cyan);
+}
+
+#actionRow {
+  display:flex; gap:10px; align-items:center;
+}
+.action-btn {
+  font-family:'Share Tech Mono',monospace;
+  font-size:0.72rem;
+  padding:8px 18px;
+  background:transparent;
+  border:1px solid;
+  cursor:pointer;
+  letter-spacing:0.1em;
+  transition:all 0.2s;
+}
+#speakBtn { border-color:var(--green); color:var(--green); }
+#speakBtn:hover { background:rgba(0,255,136,0.1); }
+#clearBtn { border-color:#ff4444; color:#ff4444; }
+#clearBtn:hover { background:rgba(255,68,68,0.1); }
+#translateBtn { border-color:var(--yellow); color:var(--yellow); }
+#translateBtn:hover { background:rgba(255,224,0,0.1); }
+#statusMsg {
+  font-family:'Share Tech Mono',monospace;
+  font-size:0.72rem;
+  color:#556677;
+  margin-left:auto;
+}
+
+/* Gesture guide (center) */
+#gestureGuide {
+  grid-row:2; grid-column:2;
+  display:flex; align-items:center; justify-content:center;
+  pointer-events:none;
+}
+#guideText {
+  font-family:'Share Tech Mono',monospace;
+  font-size:0.85rem;
+  color:rgba(0,255,247,0.25);
+  text-align:center;
+  letter-spacing:0.1em;
+  line-height:2;
+}
+
+/* Spinner */
+.spin {
+  display:inline-block;
+  animation:spin 1s linear infinite;
+}
+@keyframes spin { to{transform:rotate(360deg)} }
+</style>
+</head>
+<body>
+
+<!-- SETUP SCREEN -->
+<div id="setupScreen">
+  <h1>✦ ASL TRANSLATOR ✦</h1>
+  <p>Real-time American Sign Language → English translation using hand tracking, face emotion detection, and AI.</p>
+  <div class="api-box">
+    <label>ELEVENLABS API KEY</label>
+    <input type="password" id="apiKeyInput" placeholder="sk_xxxxxxxxxxxxxxxx"/>
+  </div>
+  <button id="startBtn" onclick="startApp()">INITIALIZE SYSTEM</button>
+  <div id="setupStatus"></div>
+</div>
+
+<!-- MAIN APP -->
+<div id="app">
+  <div id="videoWrap">
+    <video id="video" playsinline muted></video>
+    <canvas id="overlay"></canvas>
+  </div>
+
+  <div id="hud">
+    <!-- Top bar -->
+    <div id="topbar">
+      <h2>✦ ASL TRANSLATOR</h2>
+      <div class="hud-badges">
+        <div class="badge hand" id="handBadge">HANDS: 0</div>
+        <div class="badge face" id="faceBadge">FACE: OFF</div>
+        <div class="badge llm"  id="llmBadge">LLM: READY</div>
+      </div>
+    </div>
+
+    <!-- Left: Signs -->
+    <div id="leftPanel">
+      <div class="panel-title">◈ SIGNS DETECTED</div>
+      <div id="signList"></div>
+      <div style="font-family:'Share Tech Mono',monospace;font-size:0.68rem;color:#334455;margin-top:auto;">
+        GESTURES BUILD SENTENCE<br/>AUTO-CLEAR AFTER 8s IDLE
+      </div>
+    </div>
+
+    <!-- Center guide -->
+    <div id="gestureGuide">
+      <div id="guideText">
+        RAISE YOUR HANDS<br/>
+        INTO THE FRAME<br/>
+        <br/>
+        MAKE ASL SIGNS<br/>
+        TO BUILD A SENTENCE
+      </div>
+    </div>
+
+    <!-- Right: Emotion -->
+    <div id="rightPanel">
+      <div class="panel-title">◈ FACIAL EMOTION</div>
+      <div id="emotionDisplay">
+        <div class="emotion-bar-wrap">
+          <div class="emotion-label">HAPPY</div>
+          <div class="emotion-bar"><div class="emotion-bar-fill bar-happy" id="bar-happy"></div></div>
+        </div>
+        <div class="emotion-bar-wrap">
+          <div class="emotion-label">SAD</div>
+          <div class="emotion-bar"><div class="emotion-bar-fill bar-sad" id="bar-sad"></div></div>
+        </div>
+        <div class="emotion-bar-wrap">
+          <div class="emotion-label">ANGRY</div>
+          <div class="emotion-bar"><div class="emotion-bar-fill bar-angry" id="bar-angry"></div></div>
+        </div>
+        <div class="emotion-bar-wrap">
+          <div class="emotion-label">SURPRISED</div>
+          <div class="emotion-bar"><div class="emotion-bar-fill bar-surprised" id="bar-surprised"></div></div>
+        </div>
+        <div class="emotion-bar-wrap">
+          <div class="emotion-label">NEUTRAL</div>
+          <div class="emotion-bar"><div class="emotion-bar-fill bar-neutral" id="bar-neutral"></div></div>
+        </div>
+        <div id="dominantEmotion">NEUTRAL</div>
+      </div>
+    </div>
+
+    <!-- Bottom: Translation -->
+    <div id="bottomPanel">
+      <div class="panel-title">◈ TRANSLATION OUTPUT</div>
+      <div id="aslSentence">ASL: —</div>
+      <div id="translationOutput">Waiting for signs...</div>
+      <div id="actionRow">
+        <button class="action-btn" id="translateBtn" onclick="doTranslate()">⟳ TRANSLATE</button>
+        <button class="action-btn" id="speakBtn" onclick="doSpeak()">▶ SPEAK</button>
+        <button class="action-btn" id="clearBtn" onclick="clearAll()">✕ CLEAR</button>
+        <div id="statusMsg">SYSTEM READY</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MediaPipe -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+<script>
+// ── Config ──────────────────────────────────────────────────────────────────
+let ELEVENLABS_KEY = '';
+const OLLAMA_URL   = 'http://localhost:11434/api/generate';
+const VOICE_ID     = 'EXAVITQu4vr4xnSDxMaL'; // Bella — natural female voice
+
+// ── State ───────────────────────────────────────────────────────────────────
+let video, canvas, ctx;
+let handsModel, faceMeshModel;
+let latestHands = null, latestFace = null;
+let detectedSigns = [];
+let currentTranslation = '';
+let currentEmotion = 'neutral';
+let emotionScores = { happy:0, sad:0, angry:0, surprised:0, neutral:1 };
+let lastSignTime = Date.now();
+let idleTimer = null;
+let isTranslating = false;
+let isSpeaking = false;
+
+// ASL gesture dictionary (simplified — detectable by hand pose)
+const ASL_GESTURES = {
+  'HELLO':    g => isOpenPalm(g),
+  'THANK YOU':g => isThankYou(g),
+  'YES':      g => isFist(g),
+  'NO':       g => isIndexShake(g),
+  'PLEASE':   g => isPlease(g),
+  'SORRY':    g => isSorry(g),
+  'LOVE':     g => isILoveYou(g),
+  'MORE':     g => isMore(g),
+  'STOP':     g => isStop(g),
+  'HELP':     g => isHelp(g),
+  'WANT':     g => isWant(g),
+  'GOOD':     g => isGood(g),
+  'BAD':      g => isBad(g),
+  'EAT':      g => isEat(g),
+  'DRINK':    g => isDrink(g),
+  'HOME':     g => isHome(g),
+  'MOTHER':   g => isMother(g),
+  'FATHER':   g => isFather(g),
+  'FRIEND':   g => isFriend(g),
+  'SCHOOL':   g => isSchool(g),
+};
+
+// ── Startup ─────────────────────────────────────────────────────────────────
+async function startApp() {
+  ELEVENLABS_KEY = document.getElementById('apiKeyInput').value.trim();
+  if (!ELEVENLABS_KEY) {
+    document.getElementById('setupStatus').textContent = 'Please enter your ElevenLabs API key!';
+    return;
+  }
+
+  const status = document.getElementById('setupStatus');
+  status.textContent = 'Requesting camera...';
+
+  try {
+    video = document.getElementById('video');
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video:{ width:{ideal:1280}, height:{ideal:720}, facingMode:'user' },
+      audio:false
+    });
+    video.srcObject = stream;
+    await video.play();
+
+    status.textContent = 'Loading hand model...';
+    await initHands();
+
+    status.textContent = 'Loading face model...';
+    await initFace();
+
+    canvas = document.getElementById('overlay');
+    ctx    = canvas.getContext('2d');
+    resize();
+    window.addEventListener('resize', resize);
+
+    document.getElementById('setupScreen').style.display = 'none';
+    document.getElementById('app').style.display = 'block';
+
+    startIdleTimer();
+    requestAnimationFrame(drawLoop);
+
+  } catch(e) {
+    status.textContent = 'Error: ' + (e.message || 'Something went wrong');
+    console.error(e);
+  }
+}
+
+// ── MediaPipe Hands ──────────────────────────────────────────────────────────
+async function initHands() {
+  return new Promise((resolve, reject) => {
+    handsModel = new Hands({
+      locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+    });
+    handsModel.setOptions({
+      maxNumHands:2,
+      modelComplexity:1,
+      minDetectionConfidence:0.7,
+      minTrackingConfidence:0.6
+    });
+    handsModel.onResults(onHandResults);
+
+    const cam = new Camera(video, {
+      onFrame: async () => { await handsModel.send({image:video}); },
+      width:1280, height:720
+    });
+    cam.start().then(resolve).catch(reject);
+  });
+}
+
+// ── MediaPipe Face Mesh ──────────────────────────────────────────────────────
+async function initFace() {
+  return new Promise((resolve, reject) => {
+    faceMeshModel = new FaceMesh({
+      locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${f}`
+    });
+    faceMeshModel.setOptions({
+      maxNumFaces:1,
+      refineLandmarks:true,
+      minDetectionConfidence:0.5,
+      minTrackingConfidence:0.5
+    });
+    faceMeshModel.onResults(onFaceResults);
+
+    // Piggyback on the same video
+    setInterval(async () => {
+      if(video.readyState >= 2) {
+        try { await faceMeshModel.send({image:video}); } catch(e){}
+      }
+    }, 100);
+    resolve();
+  });
+}
+
+// ── Results Handlers ─────────────────────────────────────────────────────────
+function onHandResults(results) {
+  latestHands = results;
+  const count = results.multiHandLandmarks?.length || 0;
+  document.getElementById('handBadge').textContent = `HANDS: ${count}`;
+
+  if (count > 0) {
+    document.getElementById('guideText').style.opacity = '0';
+    detectGestures(results.multiHandLandmarks);
+  } else {
+    document.getElementById('guideText').style.opacity = '1';
+  }
+}
+
+function onFaceResults(results) {
+  latestFace = results;
+  if (results.multiFaceLandmarks?.length > 0) {
+    document.getElementById('faceBadge').textContent = 'FACE: ON';
+    analyzeEmotion(results.multiFaceLandmarks[0]);
+  } else {
+    document.getElementById('faceBadge').textContent = 'FACE: OFF';
+  }
+}
+
+// ── Gesture Detection ────────────────────────────────────────────────────────
+let lastDetected = '';
+let holdCount = 0;
+const HOLD_FRAMES = 18;
+
+function detectGestures(handsLms) {
+  if (!handsLms || handsLms.length === 0) return;
+
+  for (const hand of handsLms) {
+    for (const [name, fn] of Object.entries(ASL_GESTURES)) {
+      if (fn(hand)) {
+        if (name === lastDetected) {
+          holdCount++;
+          if (holdCount === HOLD_FRAMES) {
+            addSign(name);
+          }
+        } else {
+          lastDetected = name;
+          holdCount = 0;
+        }
+        return;
+      }
+    }
+  }
+  holdCount = 0;
+}
+
+function addSign(name) {
+  if (detectedSigns.length > 0 && detectedSigns[detectedSigns.length-1] === name) return;
+  detectedSigns.push(name);
+  lastSignTime = Date.now();
+  resetIdleTimer();
+  renderSignChips();
+  document.getElementById('aslSentence').textContent = 'ASL: ' + detectedSigns.join(' ');
+  if (detectedSigns.length >= 4) doTranslate();
+}
+
+function renderSignChips() {
+  const list = document.getElementById('signList');
+  list.innerHTML = '';
+  detectedSigns.forEach(s => {
+    const chip = document.createElement('div');
+    chip.className = 'sign-chip';
+    chip.textContent = s;
+    list.appendChild(chip);
+  });
+}
+
+// ── Emotion Analysis ─────────────────────────────────────────────────────────
+function analyzeEmotion(landmarks) {
+  // Use facial landmark geometry to estimate emotion
+  const lm = landmarks;
+
+  // Mouth openness
+  const mouthOpen = Math.abs(lm[13].y - lm[14].y) * 10;
+  // Eyebrow raise (inner brow)
+  const browRaise = Math.abs(lm[9].y - lm[8].y) * 20;
+  // Smile: corners of mouth vs center
+  const leftCorner  = lm[61];
+  const rightCorner = lm[291];
+  const mouthCenter = lm[13];
+  const smileScore  = Math.max(0, ((leftCorner.y + rightCorner.y)/2 - mouthCenter.y) * 15);
+
+  // Rough heuristics
+  const happy    = Math.min(1, smileScore * 2.5);
+  const surprised= Math.min(1, mouthOpen * 0.8 + browRaise * 0.4);
+  const sad      = Math.min(1, Math.max(0, -smileScore * 2));
+  const angry    = Math.min(1, Math.max(0, (browRaise - 0.3) * 2));
+  const neutral  = Math.max(0, 1 - happy - surprised - sad - angry);
+
+  // Smooth
+  const α = 0.15;
+  emotionScores.happy     = emotionScores.happy     * (1-α) + happy     * α;
+  emotionScores.surprised = emotionScores.surprised * (1-α) + surprised * α;
+  emotionScores.sad       = emotionScores.sad       * (1-α) + sad       * α;
+  emotionScores.angry     = emotionScores.angry     * (1-α) + angry     * α;
+  emotionScores.neutral   = emotionScores.neutral   * (1-α) + neutral   * α;
+
+  // Dominant
+  currentEmotion = Object.entries(emotionScores).sort((a,b)=>b[1]-a[1])[0][0].toUpperCase();
+
+  // Update UI bars
+  for (const [k,v] of Object.entries(emotionScores)) {
+    const bar = document.getElementById('bar-'+k);
+    if (bar) bar.style.width = Math.min(100, v*100) + '%';
+  }
+  document.getElementById('dominantEmotion').textContent = currentEmotion;
+}
+
+// ── Idle Timer ───────────────────────────────────────────────────────────────
+function startIdleTimer() {
+  idleTimer = setInterval(() => {
+    if (detectedSigns.length > 0 && Date.now() - lastSignTime > 8000) {
+      doTranslate();
+    }
+  }, 1000);
+}
+function resetIdleTimer() { lastSignTime = Date.now(); }
+
+// ── LLM Translation ──────────────────────────────────────────────────────────
+async function doTranslate() {
+  if (detectedSigns.length === 0 || isTranslating) return;
+  isTranslating = true;
+
+  const statusEl = document.getElementById('statusMsg');
+  const llmBadge = document.getElementById('llmBadge');
+  statusEl.innerHTML = '<span class="spin">◌</span> TRANSLATING...';
+  llmBadge.textContent = 'LLM: BUSY';
+
+  const aslWords  = detectedSigns.join(' ');
+  const emotion   = currentEmotion;
+
+  const prompt = `You are an ASL (American Sign Language) to English translator.
+
+The user signed these words in ASL order: "${aslWords}"
+Their detected facial emotion is: ${emotion}
+
+ASL has different grammar than English. Convert the ASL gloss to natural English.
+Consider the emotion "${emotion}" to adjust the tone naturally.
+
+Rules:
+- Return ONLY the English sentence, nothing else
+- Mark words you modified or added for grammar with [brackets]
+- Keep it natural and conversational
+- Example: ASL "WANT EAT PIZZA YOU?" → "Do [you] want [to] eat pizza?"
+
+Translate now:`;
+
+  try {
+    const resp = await fetch(OLLAMA_URL, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        model:'llama3',
+        prompt,
+        stream:false,
+        options:{ temperature:0.4, num_predict:80 }
+      })
+    });
+
+    if (!resp.ok) throw new Error('Ollama not reachable');
+    const data = await resp.json();
+    let text = (data.response || '').trim();
+
+    // Render with highlighted modified words
+    currentTranslation = text.replace(/\[([^\]]+)\]/g, '$1');
+    const htmlText = text.replace(/\[([^\]]+)\]/g, '<span class="modified-word">$1</span>');
+    document.getElementById('translationOutput').innerHTML = htmlText;
+
+    statusEl.textContent = 'TRANSLATION COMPLETE';
+    llmBadge.textContent = 'LLM: READY';
+
+  } catch(e) {
+    // Fallback: simple word-for-word
+    currentTranslation = detectedSigns.join(' ').toLowerCase();
+    document.getElementById('translationOutput').textContent = currentTranslation + ' (Ollama offline — check terminal)';
+    statusEl.textContent = 'OLLAMA OFFLINE';
+    llmBadge.textContent = 'LLM: ERROR';
+    console.error('Ollama error:', e);
+  }
+
+  isTranslating = false;
+}
+
+// ── ElevenLabs TTS ───────────────────────────────────────────────────────────
+async function doSpeak() {
+  if (!currentTranslation || isSpeaking) return;
+  isSpeaking = true;
+
+  const statusEl = document.getElementById('statusMsg');
+  statusEl.innerHTML = '<span class="spin">◌</span> GENERATING VOICE...';
+
+  // Adjust stability/similarity based on emotion
+  const emotionSettings = {
+    HAPPY:    { stability:0.35, similarity_boost:0.75 },
+    SAD:      { stability:0.8,  similarity_boost:0.6  },
+    ANGRY:    { stability:0.25, similarity_boost:0.85 },
+    SURPRISED:{ stability:0.3,  similarity_boost:0.8  },
+    NEUTRAL:  { stability:0.6,  similarity_boost:0.7  },
+  };
+  const settings = emotionSettings[currentEmotion] || emotionSettings.NEUTRAL;
+
+  try {
+    const resp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${VOICE_ID}`, {
+      method:'POST',
+      headers:{
+        'xi-api-key': ELEVENLABS_KEY,
+        'Content-Type':'application/json'
+      },
+      body: JSON.stringify({
+        text: currentTranslation,
+        model_id:'eleven_monolingual_v1',
+        voice_settings: settings
+      })
+    });
+
+    if (!resp.ok) {
+      const err = await resp.json();
+      throw new Error(err.detail?.message || 'ElevenLabs error');
+    }
+
+    const blob = await resp.blob();
+    const url  = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    audio.onended = () => {
+      isSpeaking = false;
+      statusEl.textContent = 'SPEECH COMPLETE';
+      URL.revokeObjectURL(url);
+    };
+    audio.play();
+    statusEl.textContent = 'SPEAKING...';
+
+  } catch(e) {
+    isSpeaking = false;
+    statusEl.textContent = 'ELEVENLABS ERROR: ' + e.message;
+    console.error('ElevenLabs error:', e);
+  }
+}
+
+// ── Clear ────────────────────────────────────────────────────────────────────
+function clearAll() {
+  detectedSigns = [];
+  currentTranslation = '';
+  document.getElementById('signList').innerHTML = '';
+  document.getElementById('aslSentence').textContent = 'ASL: —';
+  document.getElementById('translationOutput').textContent = 'Waiting for signs...';
+  document.getElementById('statusMsg').textContent = 'CLEARED';
+}
+
+// ── Drawing ──────────────────────────────────────────────────────────────────
+function resize() {
+  canvas.width  = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+
+function drawLoop() {
+  requestAnimationFrame(drawLoop);
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0,0,W,H);
+
+  if (latestHands?.multiHandLandmarks) {
+    latestHands.multiHandLandmarks.forEach((hand, i) => {
+      const label = latestHands.multiHandedness?.[i]?.label;
+      drawHand(hand, label, W, H);
+    });
+  }
+
+  if (latestFace?.multiFaceLandmarks?.[0]) {
+    drawFaceDots(latestFace.multiFaceLandmarks[0], W, H);
+  }
+}
+
+const HAND_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],
+  [0,5],[5,6],[6,7],[7,8],
+  [0,9],[9,10],[10,11],[11,12],
+  [0,13],[13,14],[14,15],[15,16],
+  [0,17],[17,18],[18,19],[19,20],
+  [5,9],[9,13],[13,17]
+];
+
+function drawHand(lms, label, W, H) {
+  const pts = lms.map(lm => ({ x:(1-lm.x)*W, y:lm.y*H }));
+  const color = label === 'Right' ? '#00fff7' : '#ff00ff';
+
+  // Connections
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 12;
+  ctx.globalAlpha = 0.6;
+  HAND_CONNECTIONS.forEach(([a,b]) => {
+    ctx.beginPath();
+    ctx.moveTo(pts[a].x, pts[a].y);
+    ctx.lineTo(pts[b].x, pts[b].y);
+    ctx.stroke();
+  });
+  ctx.restore();
+
+  // Dots
+  pts.forEach((p, i) => {
+    const isTip = [4,8,12,16,20].includes(i);
+    ctx.save();
+    ctx.fillStyle = isTip ? '#ffffff' : color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = isTip ? 20 : 10;
+    ctx.globalAlpha = isTip ? 1 : 0.8;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, isTip ? 5 : 3, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  });
+}
+
+function drawFaceDots(lms, W, H) {
+  // Draw sparse face mesh
+  const sparse = [10,338,297,332,284,251,389,356,454,323,361,288,
+    397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,
+    234,127,162,21,54,103,67,109];
+
+  ctx.save();
+  ctx.fillStyle = '#ff00ff';
+  ctx.shadowColor = '#ff00ff';
+  ctx.shadowBlur = 6;
+  ctx.globalAlpha = 0.35;
+  sparse.forEach(i => {
+    if (!lms[i]) return;
+    const x = (1 - lms[i].x) * W;
+    const y = lms[i].y * H;
+    ctx.beginPath();
+    ctx.arc(x, y, 1.2, 0, Math.PI*2);
+    ctx.fill();
+  });
+  ctx.restore();
+}
+
+// ── ASL Gesture Recognizers ──────────────────────────────────────────────────
+// Each function receives 21 landmarks and returns true/false
+// Landmark indices: 0=wrist, 4=thumb tip, 8=index tip, 12=middle tip, 16=ring tip, 20=pinky tip
+
+function fingerExtended(lms, tip, pip) {
+  return lms[tip].y < lms[pip].y;
+}
+
+function isOpenPalm(lms) {
+  return [8,12,16,20].every(tip => fingerExtended(lms, tip, tip-2));
+}
+
+function isFist(lms) {
+  return [8,12,16,20].every(tip => !fingerExtended(lms, tip, tip-2));
+}
+
+function isThankYou(lms) {
+  // Flat hand moving from chin — approximate: palm facing up, fingers extended
+  return isOpenPalm(lms) && lms[9].y > lms[0].y * 0.6;
+}
+
+function isIndexShake(lms) {
+  return fingerExtended(lms, 8, 6) && isFist(lms) &&
+    !fingerExtended(lms, 12, 10) && !fingerExtended(lms, 16, 14);
+}
+
+function isPlease(lms) {
+  // Flat hand on chest — open palm
+  return isOpenPalm(lms) && lms[0].y < 0.6;
+}
+
+function isSorry(lms) {
+  // Fist circular motion — approximate by fist
+  return isFist(lms) && lms[9].y < 0.5;
+}
+
+function isILoveYou(lms) {
+  // Thumb, index, pinky extended; middle and ring down
+  return fingerExtended(lms, 8, 6) &&
+    fingerExtended(lms, 20, 18) &&
+    !fingerExtended(lms, 12, 10) &&
+    !fingerExtended(lms, 16, 14);
+}
+
+function isMore(lms) {
+  // Fingertips pinched together — approximate: all tips close to thumb
+  const thumb = lms[4];
+  return [8,12,16,20].every(i => {
+    const dx = lms[i].x - thumb.x, dy = lms[i].y - thumb.y;
+    return Math.sqrt(dx*dx + dy*dy) < 0.08;
+  });
+}
+
+function isStop(lms) {
+  // Open palm sideways — approximate: open hand
+  return isOpenPalm(lms) && Math.abs(lms[5].x - lms[17].x) > 0.15;
+}
+
+function isHelp(lms) {
+  // Fist on top of open hand — fist approximation
+  return isFist(lms) && lms[9].y > 0.5;
+}
+
+function isWant(lms) {
+  // Curved open hands pulled toward body
+  return [8,12,16,20].every(tip => {
+    const ext = fingerExtended(lms, tip, tip-2);
+    return ext && lms[tip].z < lms[tip-2].z + 0.02;
+  });
+}
+
+function isGood(lms) {
+  return isOpenPalm(lms) && lms[0].y > 0.5 && lms[8].y < lms[5].y;
+}
+
+function isBad(lms) {
+  return isOpenPalm(lms) && lms[8].y > lms[5].y;
+}
+
+function isEat(lms) {
+  // Fingertips to mouth — fingertips close together and near face
+  return isMore(lms) && lms[8].y < 0.45;
+}
+
+function isDrink(lms) {
+  // C-shape hand — thumb and index form a C
+  const dist = Math.hypot(lms[4].x-lms[8].x, lms[4].y-lms[8].y);
+  return dist > 0.08 && dist < 0.2 && !fingerExtended(lms, 12, 10);
+}
+
+function isHome(lms) {
+  // Flat O-shape moving to cheek
+  return isMore(lms) && lms[8].y < 0.4;
+}
+
+function isMother(lms) {
+  // Open hand, thumb touching chin area
+  return isOpenPalm(lms) && lms[4].y > 0.5;
+}
+
+function isFather(lms) {
+  // Open hand, thumb touching forehead
+  return isOpenPalm(lms) && lms[4].y < 0.35;
+}
+
+function isFriend(lms) {
+  // Index fingers hooked — approximate: index extended, others down
+  return fingerExtended(lms, 8, 6) &&
+    !fingerExtended(lms, 12, 10) &&
+    !fingerExtended(lms, 16, 14) &&
+    !fingerExtended(lms, 20, 18);
+}
+
+function isSchool(lms) {
+  // Two clapping hands — palm flat
+  return isOpenPalm(lms) && lms[9].x > 0.3 && lms[9].x < 0.7;
+}
+</script>
+</body>
+</html>
